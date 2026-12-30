@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blood smoke</title>
+<meta name="claude:search" content="An interactive 3D smoke, fire and glass marble simulation for a phone, controlled by touch. Drag to paint smoke, swipe to fire smoke rings, tap to throw marbles, or gather the smoke into a skull. Dark full-screen scene with a toolbar along the bottom. Also: fluid simulation, WebGPU demo, smoke toy.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root { color-scheme: dark; --ink: #eceaf0; --dim: #aeacb8; --panel: #24262ee8; --lift: #3a3d48; --fire: #ffb067; }
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+  margin: 0; overflow: hidden; background: #14161c; color: var(--ink);
+  font: 500 15px/1.3 system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+[hidden] { display: none !important; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+button, select { font: inherit; color: inherit; border: 0; background: none; min-height: 44px; border-radius: 12px; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--fire); outline-offset: 2px; }
+
+#dock {
+  position: fixed; inset: auto 0 0; margin: auto; max-width: 480px; display: grid; gap: 8px;
+  padding: 0 max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+#dock > * { pointer-events: auto; }
+#dock #hint { pointer-events: none; margin: 0 0 4px; text-align: center; text-shadow: 0 1px 4px #000; transition: opacity .4s; }
+#hint.gone { opacity: 0; }
+.row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 16px; background: var(--panel); }
+.row button { padding: 0 4px; }
+.row button:active { background: var(--lift); }
+[aria-pressed=true], #more[aria-expanded=true] { background: var(--lift); }
+.tools [aria-pressed=true] { background: var(--ink); color: #14161c; }
+
+#sheet { display: grid; gap: 14px; padding: 16px; border-radius: 16px; background: var(--panel); max-height: 58vh; overflow-y: auto; }
+#sheet .row { padding: 0; background: none; gap: 8px; }
+#sheet .row button { background: #30333d; }
+#sheet .row [aria-pressed=true] { background: var(--ink); color: #14161c; }
+.line { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: center; gap: 12px; }
+.line output { color: var(--dim); text-align: right; }
+.line select { grid-column: 2 / -1; background: #30333d; padding: 0 12px; font-size: 16px; }
+input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--fire); }
+#sheet p { margin: 0; font-size: 13px; color: var(--dim); }
+#sheet a { color: inherit; }
+
+#start { position: fixed; inset: 0; display: grid; place-content: center; gap: 8px; padding: 32px; text-align: center; background: #14161c; }
+#start h1 { margin: 0; font-size: 26px; line-height: 1.15; }
+#start p { margin: 0 auto; max-width: 34ch; color: var(--dim); font-size: 16px; line-height: 1.5; }
+@media (max-height: 480px) { #dock { max-width: none; grid-template-columns: 1fr 1fr; } #dock #hint, #sheet { grid-column: 1 / -1; } }
+@media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D smoke. Drag to paint smoke; two fingers turn and zoom."></canvas>
+
+<div id="dock">
+  <p id="hint" class="gone" role="status"></p>
+  <div id="sheet" hidden>
+    <div class="row">
+      <button id="burner" aria-pressed="true">Burner</button>
+      <button id="slow" aria-pressed="false">Slow-mo</button>
+      <button id="pause" aria-pressed="false">Pause</button>
+    </div>
+    <div class="row" role="group" aria-label="Colour">
+      <button data-palette="0">Ash</button>
+      <button data-palette="1">White</button>
+      <button data-palette="2">Violet</button>
+      <button data-palette="3">Toxic</button>
+    </div>
+    <div class="line"><label for="wind">Wind</label><input id="wind" type="range" min="-5" max="5" step="1" value="0"><output id="windNow" for="wind">Still</output></div>
+    <div class="line"><label for="detail">Detail</label>
+      <select id="detail">
+        <option value="auto">Automatic</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+        <option value="high">High, for the fastest phones</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="clear">Clear all</button>
+      <button id="home">Reset view</button>
+    </div>
+    <p>Skull based on <a href="https://sketchfab.com/3d-models/skull-downloadable-1a9db900738d44298b0bc59f68123393">“Skull downloadable”</a> by martinjario, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, turned into a small grid with its sides averaged.</p>
+  </div>
+  <div class="row tools" role="group" aria-label="What a finger does">
+    <button data-tool="smoke">Smoke</button>
+    <button data-tool="ring">Rings</button>
+    <button data-tool="marble">Marbles</button>
+  </div>
+  <div class="row">
+    <button id="skull">Skull</button>
+    <button id="pair">Collide</button>
+    <button id="freeze" aria-pressed="false">Freeze</button>
+    <button id="more" aria-expanded="false" aria-controls="sheet">More</button>
+  </div>
+</div>
+
+<div id="start" role="status">
+  <h1 id="startTitle">Lighting the burner</h1>
+  <p id="startText">This takes a few seconds the first time.</p>
+</div>
+
+<script src="skull.js"></script>
+<script src="shaders.js"></script>
+<script src="gpu.js"></script>
+<script src="controls.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
